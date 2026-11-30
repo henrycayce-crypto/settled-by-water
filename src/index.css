@@ -1,0 +1,172 @@
+:root {
+  --font-display: 'Libre Caslon Display', Georgia, serif;
+  --font-text: 'Libre Caslon Text', Georgia, serif;
+  --font-ui: 'Inter', system-ui, sans-serif;
+  --bg: #1b1b1d;
+  --panel: rgba(20, 20, 22, 0.88);
+  --ink: #f2efe8;
+  --ink-muted: #c9c4b8;
+  --accent: #e0b872;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+}
+
+canvas { display: block; touch-action: none; }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.debug-badge {
+  position: fixed;
+  left: 16px;
+  top: 16px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.content-error {
+  max-width: 720px;
+  margin: 48px auto;
+  padding: 24px;
+  background: #3a1d1d;
+  border: 1px solid #a14b4b;
+  border-radius: 8px;
+}
+.content-error h1 { font-family: var(--font-display); font-weight: 400; margin-top: 0; }
+.content-error li { margin: 6px 0; font-family: ui-monospace, monospace; font-size: 15px; }
+
+/* Viewing-position bar: a sideways-scrolling row of stops along the bottom. */
+.stop-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(960px, calc(100% - 32px));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  background: var(--panel);
+  border-radius: 12px;
+  backdrop-filter: blur(6px);
+}
+.stop-list {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.stop-list::-webkit-scrollbar { display: none; }
+.stop-list li { flex: none; scroll-snap-align: center; }
+.stop-chip, .stop-step {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.stop-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 220px;
+  padding: 6px 10px 6px 6px;
+  color: var(--ink-muted);
+  text-align: left;
+}
+.stop-chip:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
+.stop-chip.is-current { border-color: var(--accent); color: var(--ink); background: rgba(224, 184, 114, 0.12); }
+.stop-chip img, .stop-overview-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #2b2b2e;
+}
+.stop-overview-icon { display: grid; place-items: center; font-size: 22px; }
+.stop-text { display: flex; flex-direction: column; min-width: 0; }
+.stop-num { font-size: 13px; color: var(--accent); }
+.stop-title {
+  font-size: 15px;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.stop-step { flex: none; width: 40px; height: 56px; font-size: 28px; line-height: 1; }
+.stop-step:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
+.stop-step:disabled { opacity: 0.3; cursor: default; }
+
+@media (max-width: 600px) {
+  .stop-bar { width: calc(100% - 16px); bottom: max(8px, env(safe-area-inset-bottom)); }
+  .stop-chip { max-width: 160px; gap: 8px; }
+  .stop-chip img, .stop-overview-icon { width: 36px; height: 36px; }
+  .stop-step { width: 32px; }
+}
+
+/* Wall text and object labels: folding HTML panels over the 3D room. */
+.text-panel {
+  position: fixed;
+  top: 64px;
+  width: min(400px, calc(100% - 32px));
+  background: var(--panel);
+  border-radius: 12px;
+  backdrop-filter: blur(6px);
+  color: var(--ink);
+}
+.wall-panel { left: 16px; }
+.label-panel { right: 16px; }
+.text-panel > summary {
+  cursor: pointer;
+  padding: 10px 16px;
+  font: 500 14px var(--font-ui);
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.text-panel[open] > summary { border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.panel-scroll {
+  overflow-y: auto;
+  padding: 4px 20px 20px;
+  /* <details> won't shrink its contents, so the scroll box sets the limit:
+     viewport minus top offset, stop bar and the summary row */
+  max-height: calc(100dvh - 64px - 116px - 42px);
+}
+.panel-kicker { margin: 12px 0 0; font-size: 14px; color: var(--accent); letter-spacing: 0.04em; text-transform: uppercase; }
+.panel-title { margin: 8px 0 0; font-family: var(--font-display); font-weight: 400; font-size: 28px; line-height: 1.15; }
+.wall-title { font-size: 34px; margin-top: 14px; }
+.panel-subtitle { margin: 6px 0 0; font-family: var(--font-text); font-style: italic; color: var(--ink-muted); }
+.panel-ident { margin: 10px 0 0; font-family: var(--font-text); font-size: 16px; line-height: 1.45; color: var(--ink-muted); }
+.panel-ident span { display: block; }
+.panel-body { margin: 14px 0 0; font-family: var(--font-text); font-size: 17px; line-height: 1.6; }
+.panel-pending { margin: 14px 0 0; font-style: italic; color: var(--ink-muted); }
+.panel-credit { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-muted); }
+
+@media (max-width: 640px) {
+  /* phones: the panel spans the top; folding it leaves the room visible */
+  .text-panel { left: 16px; right: 16px; top: 16px; width: auto; }
+  .panel-scroll { max-height: calc(100dvh - 16px - 104px - 42px); }
+  .panel-title { font-size: 24px; }
+  .wall-title { font-size: 28px; }
+  .debug-badge { display: none; }
+}

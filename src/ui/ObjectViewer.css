@@ -1,0 +1,113 @@
+/* Full-screen object viewer: a soft "cloud grey" studio backdrop. */
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: radial-gradient(ellipse at 50% 42%, #f1f2f4 0%, #dcdfe3 45%, #b9bec5 100%);
+  color: #1f2328;
+}
+
+.viewer-canvas {
+  position: absolute !important;
+  inset: 0;
+}
+
+.viewer-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px;
+  pointer-events: none; /* let drags reach the 3D view between the controls */
+}
+.viewer-header > * { pointer-events: auto; }
+
+.viewer-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 32px;
+  line-height: 1.1;
+}
+
+.viewer-ident {
+  margin: 6px 0 0;
+  font-family: var(--font-text);
+  font-size: 16px;
+  color: #3b4048;
+  max-width: 60ch;
+}
+
+.viewer-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.viewer-button {
+  font: 500 15px var(--font-ui);
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(31, 35, 40, 0.25);
+  background: rgba(255, 255, 255, 0.85);
+  color: #1f2328;
+  cursor: pointer;
+}
+.viewer-button:hover { background: #fff; }
+.viewer-close { background: #1f2328; color: #fff; border-color: #1f2328; }
+.viewer-close:hover { background: #000; }
+
+.viewer-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 16px 24px 20px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.viewer-hint {
+  margin: 0;
+  font: 500 15px var(--font-ui);
+  color: #2c3138;
+}
+
+.viewer-note {
+  margin: 8px auto 0;
+  max-width: 70ch;
+  font: 14px/1.45 var(--font-ui);
+  color: #3b4048;
+}
+
+/* Phones: stack the title above the buttons. */
+@media (max-width: 640px) {
+  .viewer-header { flex-direction: column; padding: 16px; }
+  .viewer-title { font-size: 26px; }
+  .viewer-footer { padding: 12px 16px 16px; }
+}
+
+/* The object's label in the viewer: a folding panel on the right (light theme). */
+.viewer-label {
+  position: absolute;
+  right: 24px;
+  top: 130px;
+  width: min(380px, calc(100% - 48px));
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  color: #1f2328;
+}
+.viewer-label > summary { cursor: pointer; padding: 10px 16px; font: 500 14px var(--font-ui); color: #3b4048; letter-spacing: 0.04em; text-transform: uppercase; }
+.viewer-label-body { overflow-y: auto; padding: 0 20px 20px; max-height: calc(100dvh - 130px - 120px - 42px); }
+.viewer-label .panel-body { margin: 10px 0 0; font-family: var(--font-text); font-size: 17px; line-height: 1.6; }
+.viewer-label .panel-credit { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: #3b4048; }
+.viewer-label .panel-pending { margin: 10px 0 0; font-style: italic; color: #3b4048; }
+@media (max-width: 640px) {
+  .viewer-label { left: 16px; right: 16px; width: auto; top: auto; bottom: 90px; }
+  .viewer-label-body { max-height: 35dvh; }
+}

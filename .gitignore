@@ -1,0 +1,13 @@
+node_modules
+dist
+.DS_Store
+*.local
+
+# Personal and source material: kept on this computer, not published
+Cayce_Paper2_Object_Analysis.pdf
+Gened1044_Project_Handoff.md
+Gened_1044_Gallery_Instructions.md
+gallery_links.md
+gallery_images/
+assets/
+scripts/__pycache__/
