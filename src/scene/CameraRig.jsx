@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { MathUtils, Vector3 } from 'three'
-import { EYE_HEIGHT, ROOM } from '../lib/layout'
+import { EYE_HEIGHT, LABEL, ROOM } from '../lib/layout'
 
 const CAMERA_MARGIN = 0.3 // metres the camera keeps from walls, floor and ceiling
 const MIN_VIEW = 1.6 // closest standing distance from a picture
@@ -36,6 +36,18 @@ function standingPoint(stop, fov, aspect) {
   return { position: [x + stop.normal[0] * d, EYE_HEIGHT, z + stop.normal[1] * d], target: stop.target }
 }
 
+/**
+ * Where to stand to read a label: straight out from the card at its own
+ * height, close enough that it fills most of the screen (on a narrow phone
+ * the card's width decides instead).
+ */
+function readingPoint(view, fov, aspect) {
+  const tanV = Math.tan(MathUtils.degToRad(fov / 2))
+  const d = Math.max((LABEL.h * 1.15) / 2 / tanV, (LABEL.w * 1.12) / 2 / (tanV * aspect), 0.4)
+  const [x, y, z] = view.target
+  return { position: [x + view.normal[0] * d, y, z + view.normal[1] * d], target: view.target }
+}
+
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
 /**
@@ -43,8 +55,10 @@ const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce
  * drag to look around (it orbits the camera round a target point). When
  * `stop` changes, useFrame — a function R3F runs every frame — eases the
  * camera and its target toward the new stop; dragging cancels the glide.
+ * While `reading` a label, the camera moves up close to the card and the
+ * controls are switched off, so drags and the wheel scroll the card instead.
  */
-export default function CameraRig({ stop, initial }) {
+export default function CameraRig({ stop, reading = null, initial }) {
   const controls = useRef()
   const goal = useRef(null)
   const first = useRef(true)
@@ -58,8 +72,8 @@ export default function CameraRig({ stop, initial }) {
     const jump = first.current || reducedMotion()
     const wasFirst = first.current
     first.current = false
-    if (wasFirst && !stop.normal) return
-    const { position, target } = standingPoint(stop, camera.fov, aspect)
+    if (wasFirst && !stop.normal && !reading) return
+    const { position, target } = reading ? readingPoint(reading, camera.fov, aspect) : standingPoint(stop, camera.fov, aspect)
     const g = { position: new Vector3(...position), target: new Vector3(...target) }
     if (jump) {
       camera.position.copy(g.position)
@@ -68,7 +82,7 @@ export default function CameraRig({ stop, initial }) {
     } else {
       goal.current = g
     }
-  }, [stop, camera, aspect])
+  }, [stop, reading, camera, aspect])
 
   useFrame((_, dt) => {
     const g = goal.current
@@ -82,8 +96,12 @@ export default function CameraRig({ stop, initial }) {
   })
 
   return (
-    <OrbitControls ref={controls} makeDefault target={initial} maxPolarAngle={Math.PI / 2 - 0.05}
-      minDistance={0.5} maxDistance={MAX_VIEW + 0.5}
+    // maxPolarAngle limits how far the view can tilt up (0 = straight down,
+    // π/2 = level). It must allow looking level (reading a label face on)
+    // and up (the projection screen), or it fights the glide and the view
+    // shakes; keepInsideRoom already stops the camera going through the floor.
+    <OrbitControls ref={controls} makeDefault enabled={!reading} target={initial} maxPolarAngle={Math.PI - 0.15}
+      minDistance={0.3} maxDistance={MAX_VIEW + 0.5}
       onChange={keepInsideRoom} onStart={() => { goal.current = null }} />
   )
 }

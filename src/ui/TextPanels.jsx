@@ -1,20 +1,13 @@
 /**
- * Readable text overlays (HTML, not 3D text): the exhibition's wall text at
- * the overview position, and an object label at each object's position.
- * Each is a <details> element, so visitors can fold it away to see the room.
- * Content still marked [PLACEHOLDER] in exhibition.json is left out.
+ * Readable text overlays: the exhibition's wall text at the overview
+ * position (a <details> element, so visitors can fold it away), and the
+ * object label used by the 3D viewer and the screen-reader copy of each
+ * wall label. Content still marked [PLACEHOLDER] is left out.
  */
 
-/** The text with any "[PLACEHOLDER] …" part removed ('' if nothing is left). */
-export function shown(text) {
-  if (!text) return ''
-  return text.replace(/\s*\[PLACEHOLDER\][^.]*\.?/g, '').trim()
-}
+import { shown, identLines } from '../lib/labelText'
 
-/** Identification lines: date, maker, place, material, dimensions. */
-export function identLines(object) {
-  return [object.maker, object.date, object.place, object.material, object.dimensions].map(shown).filter(Boolean)
-}
+export { shown, identLines }
 
 const paragraphs = (text, className) =>
   shown(text).split('\n\n').filter(Boolean).map((para) => <p className={className} key={para}>{para}</p>)
@@ -46,17 +39,6 @@ export function WallText({ content }) {
         <h1 className="panel-title wall-title">{shown(content.title)}</h1>
         {shown(content.subtitle) && <p className="panel-subtitle">{shown(content.subtitle)}</p>}
         {paragraphs(content.thesis, 'panel-body')}
-      </div>
-    </details>
-  )
-}
-
-export function LabelPanel({ object, number }) {
-  return (
-    <details className="text-panel label-panel" open>
-      <summary>Label</summary>
-      <div className="panel-scroll">
-        <ObjectLabel object={object} number={number} />
       </div>
     </details>
   )

@@ -13,7 +13,6 @@ const MAT = 0.08 // mat margin (bottom margin is 1.2× — the traditional "weig
 const CORE = 0.004 // bright bevelled core visible around the mat window
 const LIP_W = 0.012 // inner gilded lip
 const MOLDING_W = 0.055 // main frame face width
-const PLAQUE = { w: 0.2, h: 0.13, d: 0.006, centreY: 1.35 } // label centre at 1.35 m world
 
 const gold = { color: '#e6c27a', metalness: 1, roughness: 0.3 }
 const goldDark = { color: '#b8924a', metalness: 1, roughness: 0.4 }
@@ -143,28 +142,9 @@ function PictureLight({ frameTopY, outerW, outerH, realLight }) {
   )
 }
 
-/** Blank wall label beside the frame (the readable text lives in the HTML panel). */
-function WallPlaque({ x, y }) {
-  const bar = { color: '#6b665e', roughness: 0.8 }
-  return (
-    <group position={[x, y, 0]}>
-      <DropShadow w={PLAQUE.w + 0.06} h={PLAQUE.h + 0.06} y={-0.01} opacity={0.22} />
-      <mesh position-z={PLAQUE.d / 2}>
-        <boxGeometry args={[PLAQUE.w, PLAQUE.h, PLAQUE.d]} />
-        <meshStandardMaterial color="#f8f6f1" roughness={0.8} />
-      </mesh>
-      {[[0.035, 0.14, 0.012], [0.01, 0.15, 0.005], [-0.005, 0.16, 0.005], [-0.02, 0.12, 0.005]].map(([by, bw, bh]) => (
-        <mesh key={by} position={[-PLAQUE.w / 2 + 0.02 + bw / 2, by, PLAQUE.d + 0.0005]}>
-          <planeGeometry args={[bw, bh]} />
-          <meshStandardMaterial {...bar} />
-        </mesh>
-      ))}
-    </group>
-  )
-}
-
 // "frame" display mode: the photo behind a window mat, a gilded molding with
-// an inner lip, a picture light, a soft drop shadow and a wall label.
+// an inner lip, a picture light and a soft drop shadow. (Its label card is
+// a separate WallLabel, placed by layout.js.)
 export default function ArtworkFrame({ object, position, rotationY, realLight = true }) {
   // useTexture loads the image as a GPU texture and suspends while loading.
   const texture = useTexture(assetUrl(object.image))
@@ -201,8 +181,6 @@ export default function ArtworkFrame({ object, position, rotationY, realLight = 
   const lipGeo = useMolding(matW, matH, LIP_W, 0.022, 0.004)
   const moldGeo = useMolding(lipW, lipH, MOLDING_W, 0.02, 0.014)
 
-  const plaqueY = Math.max(PLAQUE.centreY - position[1], matY - outerH / 2 + PLAQUE.h / 2)
-
   return (
     <group position={position} rotation-y={rotationY}>
       <group position-y={matY}>
@@ -234,7 +212,6 @@ export default function ArtworkFrame({ object, position, rotationY, realLight = 
       </mesh>
 
       <PictureLight frameTopY={matY + outerH / 2} outerW={outerW} outerH={outerH} realLight={realLight} />
-      <WallPlaque x={outerW / 2 + 0.15 + PLAQUE.w / 2} y={plaqueY} />
     </group>
   )
 }

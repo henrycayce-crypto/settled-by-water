@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { useTexture } from '@react-three/drei'
-import { BufferGeometry, Float32BufferAttribute, AdditiveBlending, DoubleSide, SRGBColorSpace } from 'three'
+import { useTexture, useVideoTexture } from '@react-three/drei'
+import { BufferGeometry, CanvasTexture, Float32BufferAttribute, AdditiveBlending, DoubleSide, SRGBColorSpace } from 'three'
 import { assetUrl } from '../content/loadContent'
 import { glowTexture } from './textures'
+import { SCREEN } from '../lib/layout'
 
-const SCREEN = { w: 4.8, h: 2.7, centreY: 2.25, border: 0.06 } // 16:9
 const THROW = 5.5 // projector distance from the wall (m)
 const LENS_Y = 3.55
 const SLIDE_SECONDS = 7
@@ -80,11 +80,10 @@ function Projector({ ceiling }) {
 }
 
 /**
- * Projection wall: a matte screen showing a slow crossfading slideshow of
- * the exhibition's object images. Local space: origin on the wall surface at
- * floor level, +z into the room.
+ * The slideshow: a slow crossfade through the exhibition's object images.
+ * Shown when there's no video (or while the video is still loading).
  */
-export default function Projection({ objects, ceiling = 4 }) {
+function Slideshow({ objects }) {
   const textures = useTexture(objects.map((o) => assetUrl(o.image)))
   textures.forEach((t) => (t.colorSpace = SRGBColorSpace))
   const [index, setIndex] = useState(0)
@@ -111,7 +110,90 @@ export default function Projection({ objects, ceiling = 4 }) {
 
   const tex = textures[index]
   const [iw, ih] = fit(tex.image.width / tex.image.height)
+  return (
+    <mesh position={[0, SCREEN.centreY, 0.028]}>
+      <planeGeometry args={[iw, ih]} />
+      <meshBasicMaterial ref={material} map={tex} transparent toneMapped={false} color="#f2f2f2" />
+    </mesh>
+  )
+}
 
+/**
+ * A looping video on the screen. useVideoTexture makes a hidden <video>
+ * element and turns it into a VideoTexture, a texture that updates with
+ * each new video frame. It must be muted to autoplay in browsers. With
+ * reduced motion it stays paused on its first frame.
+ */
+function VideoScreen({ src }) {
+  const still = useMemo(reducedMotion, [])
+  const texture = useVideoTexture(src, { muted: true, loop: true, playsInline: true, start: !still, unsuspend: 'loadeddata' })
+  const video = texture.image
+  // Stop the video when the projector leaves the scene.
+  useEffect(() => () => video.pause(), [video])
+  const [iw, ih] = fit((video.videoWidth || 16) / (video.videoHeight || 9))
+  return (
+    <mesh position={[0, SCREEN.centreY, 0.028]}>
+      <planeGeometry args={[iw, ih]} />
+      <meshBasicMaterial map={texture} toneMapped={false} color="#f2f2f2" />
+    </mesh>
+  )
+}
+
+/**
+ * A small caption plate under the screen, drawn on a canvas like the
+ * object labels (light text on a dark plate).
+ */
+function Caption({ text }) {
+  const PX = 1600 // canvas pixels per metre
+  const w = 2.4
+  const h = 0.13
+  const texture = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = Math.round(w * PX)
+    c.height = Math.round(h * PX)
+    const ctx = c.getContext('2d')
+    ctx.fillStyle = '#1b1a18'
+    ctx.fillRect(0, 0, c.width, c.height)
+    ctx.fillStyle = '#e8e2d6'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    // Shrink the font until the caption fits on two lines.
+    let size = 44
+    let lines
+    for (; size > 20; size -= 2) {
+      ctx.font = `italic 400 ${size}px "Libre Caslon Text", Georgia, serif`
+      lines = []
+      let line = ''
+      for (const word of text.split(/\s+/)) {
+        const test = line ? `${line} ${word}` : word
+        if (ctx.measureText(test).width > c.width - 80 && line) { lines.push(line); line = word } else line = test
+      }
+      lines.push(line)
+      if (lines.length <= 2) break
+    }
+    const lh = size * 1.35
+    lines.forEach((l, i) => ctx.fillText(l, c.width / 2, c.height / 2 + (i - (lines.length - 1) / 2) * lh))
+    const t = new CanvasTexture(c)
+    t.colorSpace = SRGBColorSpace
+    t.anisotropy = 8
+    return t
+  }, [text])
+  useEffect(() => () => texture.dispose(), [texture])
+  const y = SCREEN.centreY - SCREEN.h / 2 - SCREEN.border - 0.16
+  return (
+    <mesh position={[0, y, 0.01]}>
+      <planeGeometry args={[w, h]} />
+      <meshBasicMaterial map={texture} toneMapped={false} />
+    </mesh>
+  )
+}
+
+/**
+ * Projection wall: a matte screen playing the exhibition's video, or, if
+ * there isn't one, a slideshow of the object images. Local space: origin on
+ * the wall surface at floor level, +z into the room.
+ */
+export default function Projection({ objects, video, caption, ceiling = 4 }) {
   return (
     <group>
       {/* soft spill of projector light on the wall around the screen */}
@@ -129,10 +211,15 @@ export default function Projection({ objects, ceiling = 4 }) {
         <planeGeometry args={[SCREEN.w, SCREEN.h]} />
         <meshBasicMaterial color="#2c2c2e" toneMapped={false} />
       </mesh>
-      <mesh position={[0, SCREEN.centreY, 0.028]}>
-        <planeGeometry args={[iw, ih]} />
-        <meshBasicMaterial ref={material} map={tex} transparent toneMapped={false} color="#f2f2f2" />
-      </mesh>
+      {video ? (
+        // Its own Suspense, so the gallery doesn't wait for the video to load.
+        <Suspense fallback={null}>
+          <VideoScreen src={assetUrl(video)} />
+        </Suspense>
+      ) : (
+        <Slideshow objects={objects} />
+      )}
+      {caption && <Caption text={caption} />}
       <Beam />
       <Projector ceiling={ceiling} />
     </group>

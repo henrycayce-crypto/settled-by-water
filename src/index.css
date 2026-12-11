@@ -135,7 +135,6 @@ canvas { display: block; touch-action: none; }
   color: var(--ink);
 }
 .wall-panel { left: 16px; }
-.label-panel { right: 16px; }
 .text-panel > summary {
   cursor: pointer;
   padding: 10px 16px;
@@ -163,10 +162,65 @@ canvas { display: block; touch-action: none; }
 .panel-credit { margin: 14px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-muted); }
 
 @media (max-width: 640px) {
+  .video-caption { bottom: 100px; font-size: 15px; }
   /* phones: the panel spans the top; folding it leaves the room visible */
   .text-panel { left: 16px; right: 16px; top: 16px; width: auto; }
   .panel-scroll { max-height: calc(100dvh - 16px - 104px - 42px); }
   .panel-title { font-size: 24px; }
   .wall-title { font-size: 28px; }
   .debug-badge { display: none; }
+}
+
+/* Reading a wall label: a button to step up to it (or back), top right. */
+.video-caption {
+  position: fixed;
+  bottom: 112px; /* just above the stop bar, over the screen's lower edge */
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(20, 19, 18, 0.82);
+  color: var(--ink-muted);
+  font-family: var(--font-text);
+  font-style: italic;
+  font-size: 16px;
+  line-height: 1.45;
+  text-align: center;
+}
+.read-controls {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.read-hint {
+  padding: 8px 12px;
+  background: var(--panel);
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+.read-button {
+  font: 500 15px var(--font-ui);
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+.read-button:hover { border-color: var(--accent); }
+
+/* Visually hidden, but read aloud by screen readers. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

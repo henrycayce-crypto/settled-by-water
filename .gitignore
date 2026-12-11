@@ -1,13 +1,22 @@
-node_modules
-dist
+# Publish only the gallery's code and the media it loads; ignore everything else.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/index.html
+!/package.json
+!/package-lock.json
+!/vite.config.js
+!/src/
+!/public/
+
+# Media in public/ that the gallery no longer uses
+/public/images/final-picture.svg
+/public/images/full/final-picture.svg
+
+# Never publish, wherever they appear
+.claude/
+*.md
+!/README.md
 .DS_Store
 *.local
-
-# Personal and source material: kept on this computer, not published
-Cayce_Paper2_Object_Analysis.pdf
-Gened1044_Project_Handoff.md
-Gened_1044_Gallery_Instructions.md
-gallery_links.md
-gallery_images/
-assets/
-scripts/__pycache__/

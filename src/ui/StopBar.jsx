@@ -27,10 +27,10 @@ export default function StopBar({ stops, index, onGo }) {
               aria-current={i === index ? 'location' : undefined} onClick={() => onGo(i)}>
               {s.object
                 ? <img src={assetUrl(s.object.image)} alt="" />
-                : <span className="stop-overview-icon" aria-hidden="true">⌂</span>}
+                : <span className="stop-overview-icon" aria-hidden="true">{s.video ? '▶' : '⌂'}</span>}
               <span className="stop-text">
                 <span className="stop-num">{s.number ?? ''}</span>
-                <span className="stop-title">{s.object ? s.object.title : 'Overview'}</span>
+                <span className="stop-title">{s.object ? s.object.title : s.video ? 'Video' : 'Overview'}</span>
               </span>
             </button>
           </li>

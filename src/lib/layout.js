@@ -19,6 +19,15 @@ const GAP_MAX = 2.0
 const WALL_INSET = 0.002 // object groups sit just off the wall surface
 
 /**
+ * Object labels: a card on the wall beside each picture (on the side the
+ * visitor reaches first), or on a stand beside a platform. Sizes in metres;
+ * centreY is the card's centre height.
+ */
+export const LABEL = { w: 0.46, h: 0.58, gap: 0.14, centreY: 1.42 }
+const LABEL_SPAN = LABEL.w + LABEL.gap
+const STAND_LABEL_Y = 1.25 // card centre on a platform stand
+
+/**
  * The hanging walls, in visiting order: a counterclockwise walk (seen from
  * above) starting at the doorway. Wall names are as a visitor sees them on
  * entering:
@@ -65,19 +74,25 @@ export function layoutObjects(objects, room = ROOM) {
 const PLINTH_SPACING = 2.6 // between plinth centres
 const PLINTH_Z = -0.3 // centre line, slightly toward the door wall
 const PLATFORM_LOOK_Y = 1.2 // just above the pedestal top (1.07 m), where the case sits
-const PLATFORM_VIEW_WIDTH = 1.6 // frame the stanchion square (1.5 m) at the platform stop
+const PLATFORM_VIEW_WIDTH = 2.7 // the stanchion square (1.5 m) plus the label stand
+const STAND_OFFSET = [-1.15, -0.55] // label stand, from the pedestal centre (x, z): visitor's right, toward the door
 
 /**
  * Plinth objects stand on pedestals down the middle of the room, in order
  * from left to right, facing the entrance.
  */
 function layoutPlinths(objects) {
-  return objects.map((obj, i) => ({
-    id: obj.id,
-    wall: null,
-    position: [(i - (objects.length - 1) / 2) * PLINTH_SPACING, 0, PLINTH_Z],
-    rotationY: 0,
-  }))
+  return objects.map((obj, i) => {
+    const x = (i - (objects.length - 1) / 2) * PLINTH_SPACING
+    return {
+      id: obj.id,
+      wall: null,
+      position: [x, 0, PLINTH_Z],
+      rotationY: 0,
+      // the label stand faces the doorway side, where visitors approach
+      label: { position: [x + STAND_OFFSET[0], STAND_LABEL_Y, PLINTH_Z + STAND_OFFSET[1]], rotationY: Math.PI, stand: true },
+    }
+  })
 }
 
 function layoutWallObjects(objects, room) {
@@ -98,7 +113,8 @@ function layoutWallObjects(objects, room) {
     const group = groups[wi]
     if (!group.length) return
 
-    const widths = group.map((o) => o.widthMeters + FRAME_ALLOWANCE)
+    // each object takes its framed width plus its label card and the gap between
+    const widths = group.map((o) => o.widthMeters + FRAME_ALLOWANCE + LABEL_SPAN)
     const sum = widths.reduce((a, b) => a + b, 0)
     const available = wall.length - 2 * WALL_MARGIN
     // Even spacing, clamped to the preferred range; if the wall is too full
@@ -111,9 +127,16 @@ function layoutWallObjects(objects, room) {
 
     let t = (wall.length - span) / 2
     group.forEach((obj, i) => {
-      const centre = t + widths[i] / 2
-      const [x, z] = wall.at(centre)
-      result.push({ id: obj.id, wall: wall.id, position: [x, OBJECT_CENTER_HEIGHT, z], rotationY: wall.rotationY })
+      // The label comes first along the wall (lower t). Every wall runs so
+      // that this is the picture's right-hand side as you face it.
+      const [lx, lz] = wall.at(t + LABEL.w / 2)
+      const [x, z] = wall.at(t + LABEL_SPAN + (widths[i] - LABEL_SPAN) / 2)
+      const [vx, vz] = wall.at(t + widths[i] / 2) // centre of picture + label
+      result.push({
+        id: obj.id, wall: wall.id, position: [x, OBJECT_CENTER_HEIGHT, z], rotationY: wall.rotationY,
+        label: { position: [lx, LABEL.centreY, lz], rotationY: wall.rotationY },
+        viewCentre: [vx, OBJECT_CENTER_HEIGHT, vz], viewWidth: widths[i],
+      })
       t += widths[i] + gap
     })
   })
@@ -161,9 +184,21 @@ export function layoutBenches(room = ROOM) {
 /** The starting view: just inside the doorway, looking into the room. */
 export const OVERVIEW = { position: [0, EYE_HEIGHT, -ROOM.depth / 2 + 0.7], target: [0, 1.5, 0] }
 
+/** The projection screen on the far wall (metres; 16:9). Projection.jsx draws it. */
+export const SCREEN = { w: 4.8, h: 2.7, centreY: 2.25, border: 0.06 }
+
+/** The stop for watching the video: facing the screen, far enough back to fit it. */
+export const VIDEO_STOP = {
+  id: 'video',
+  video: true,
+  target: [0, SCREEN.centreY, ROOM.depth / 2],
+  normal: [0, -1],
+  width: SCREEN.w + SCREEN.border * 2,
+}
+
 /**
- * One stop per object, in object order. A wall stop records the picture's
- * centre, the wall's inward direction and the framed width; the camera rig
+ * One stop per object, in object order. A wall stop records the centre of
+ * the picture and its label, the wall's inward direction and the framed width; the camera rig
  * works out the standing distance from the screen's shape. A platform stop
  * stands on the doorway side of the pedestal, looking at the case.
  */
@@ -174,8 +209,17 @@ export function layoutStops(objects, placements, room = ROOM) {
     if (!p) return []
     if (!p.wall) {
       const [x, , z] = p.position
-      return [{ id: obj.id, target: [x, PLATFORM_LOOK_Y, z], normal: [0, -1], width: PLATFORM_VIEW_WIDTH }]
+      return [{ id: obj.id, target: [x + STAND_OFFSET[0] / 2, PLATFORM_LOOK_Y, z], normal: [0, -1], width: PLATFORM_VIEW_WIDTH }]
     }
-    return [{ id: obj.id, target: p.position, normal: normals[p.wall], width: obj.widthMeters + FRAME_ALLOWANCE }]
+    return [{ id: obj.id, target: p.viewCentre, normal: normals[p.wall], width: p.viewWidth }]
   })
+}
+
+/**
+ * Where the camera stands to read an object's label up close: the card's
+ * centre and the direction it faces (its local +z turned by rotationY).
+ */
+export function labelView(placement) {
+  const { position, rotationY } = placement.label
+  return { target: position, normal: [Math.sin(rotationY), Math.cos(rotationY)] }
 }

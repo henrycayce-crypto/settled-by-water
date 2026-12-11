@@ -6,9 +6,11 @@ import Room from './Room'
 import ArtworkFrame from './ArtworkFrame'
 import PlinthObject from './PlinthObject'
 import Projection from './Projection'
+import { shown } from '../lib/labelText'
 import CameraRig from './CameraRig'
+import WallLabel from './WallLabel'
 import { Bench, TrackRail } from './Furniture'
-import { layoutObjects, layoutRails, layoutBenches, OVERVIEW, ROOM, DOOR } from '../lib/layout'
+import { layoutObjects, layoutRails, layoutBenches, labelView, OVERVIEW, ROOM, DOOR } from '../lib/layout'
 
 // Real-light budget: one light per object + 1 hemisphere. Raised to 7 (8
 // lights in all, over the brief's ~6) so all seven objects are lit alike;
@@ -29,8 +31,13 @@ function debugView() {
   }
 }
 
-export default function Museum({ content, stop, onSelectObject, paused = false }) {
+export default function Museum({ content, stop, readingId = null, onRead, onSelectObject, paused = false }) {
   const placements = useMemo(() => layoutObjects(content.objects), [content.objects])
+  // where to stand to read the open label (null when not reading)
+  const reading = useMemo(() => {
+    const i = content.objects.findIndex((o) => o.id === readingId)
+    return i >= 0 && placements[i].label ? labelView(placements[i]) : null
+  }, [readingId, placements, content.objects])
   const rails = useMemo(() => layoutRails(placements), [placements])
   const view = useMemo(debugView, [])
   const hw = ROOM.width / 2
@@ -98,9 +105,15 @@ export default function Museum({ content, stop, onSelectObject, paused = false }
           const onSelect = obj.model && onSelectObject ? () => onSelectObject(obj.id) : undefined
           return <Display key={obj.id} object={obj} {...placements[i]} realLight={i < MAX_PICTURE_LIGHTS} onSelect={onSelect} />
         })}
-        {/* Projection on the entrance wall (rotated to face into the room) */}
+        {/* A label card for every object: on the wall beside it, or on a stand */}
+        {content.objects.map((obj, i) => placements[i].label && (
+          <WallLabel key={`label-${obj.id}`} object={obj} number={i + 1} {...placements[i].label}
+            reading={readingId === obj.id} onRead={onRead} />
+        ))}
+        {/* Projection on the far wall (rotated to face into the room) */}
         <group position-z={hd} rotation-y={Math.PI}>
-          <Projection objects={content.objects} ceiling={ROOM.height} />
+          <Projection objects={content.objects} video={content.projection?.video}
+            caption={shown(content.projection?.caption ?? '')} ceiling={ROOM.height} />
         </group>
         {/* Contact shadows: a soft shadow on the floor under furniture —
             rendered once (frames={1}) after everything has loaded. */}
@@ -109,7 +122,7 @@ export default function Museum({ content, stop, onSelectObject, paused = false }
       </Suspense>
 
       {/* Drag to look around; glides to `stop` whenever it changes. */}
-      <CameraRig stop={stop} initial={view.look} />
+      <CameraRig stop={stop} reading={reading} initial={view.look} />
     </Canvas>
   )
 }
