@@ -1,121 +1,154 @@
 import { useMemo } from 'react'
-import { CatmullRomCurve3, Quaternion, Vector2, Vector3 } from 'three'
+import { CatmullRomCurve3, Color, Float32BufferAttribute, TubeGeometry, Vector3 } from 'three'
+import { hempFibreTexture, weatheredWoodTexture } from './textures'
 
-// Polished gold: fully metallic, low roughness — it mirrors the room's
-// environment lighting, which is what makes it read as shiny metal.
-const gold = { color: '#f0c45a', metalness: 1, roughness: 0.14 }
-/** Gallery bench: a Baroque gilt bench with a buttoned velvet seat (see Bench.jsx). */
+/** Gallery bench: a heavy weathered-timber shore bench with iron fittings (see Bench.jsx). */
 export { default as Bench } from './Bench'
 
-// Lathe profiles: [radius, height] pairs spun around the vertical axis.
-// LatheGeometry is how you make anything turned on a lathe — bases, collars, cups.
-const BASE_PROFILE = [[0, 0.015], [0.165, 0.015], [0.172, 0.022], [0.172, 0.036], [0.163, 0.048],
-  [0.13, 0.058], [0.07, 0.064], [0.04, 0.072], [0.033, 0.088], [0, 0.09]]
-const COLLAR_PROFILE = [[0.021, 0.088], [0.031, 0.094], [0.032, 0.112], [0.022, 0.13]]
-const CUP_PROFILE = [[0.021, 0.872], [0.025, 0.89], [0.03, 0.915], [0.034, 0.93], [0.046, 0.943],
-  [0.048, 0.952], [0.036, 0.958], [0.016, 0.962], [0, 0.962]]
-export const ROPE_Y = 0.925 // where ropes hook onto the post
+export const ROPE_Y = 0.925 // where ropes thread through the post
 
-function Lathe({ profile, segments = 48, material = gold }) {
-  const points = useMemo(() => profile.map(([r, y]) => new Vector2(r, y)), [profile])
-  return (
-    <mesh>
-      <latheGeometry args={[points, segments]} />
-      <meshStandardMaterial {...material} />
-    </mesh>
-  )
-}
+// ---------------------------------------------------------------------------
 
-/** A polished gold stanchion post: rubber foot, domed base, collar, pole, top cup, ball finial. */
+const POST_W = 0.085 // square timber post, 8.5 cm across
+const POST_TOP = 1.0
+
+/**
+ * A squared, weathered wooden post: a heavy two-step timber base, the post
+ * itself, and a low pyramid cap (cut so rain runs off, as on a pier piling).
+ * The rope passes straight through a hole bored in the post at ROPE_Y.
+ */
 function Post({ x }) {
+  const wood = weatheredWoodTexture()
+  const mat = <meshStandardMaterial map={wood} color="#a8a6a2" roughness={0.92} />
   return (
     <group position-x={x}>
-      <mesh position-y={0.0075}>
-        <cylinderGeometry args={[0.155, 0.155, 0.015, 40]} />
-        <meshStandardMaterial color="#141414" roughness={0.9} />
+      {/* heavy base: a wide low block with a smaller block on top */}
+      <mesh position-y={0.035}>
+        <boxGeometry args={[0.3, 0.07, 0.3]} />
+        {mat}
       </mesh>
-      <Lathe profile={BASE_PROFILE} />
-      <Lathe profile={COLLAR_PROFILE} segments={32} />
-      <mesh position-y={0.5}>
-        <cylinderGeometry args={[0.021, 0.021, 0.8, 32]} />
-        <meshStandardMaterial {...gold} />
+      <mesh position-y={0.095}>
+        <boxGeometry args={[0.17, 0.05, 0.17]} />
+        {mat}
       </mesh>
-      <Lathe profile={CUP_PROFILE} segments={32} />
-      <mesh position-y={0.968}>
-        <cylinderGeometry args={[0.011, 0.014, 0.014, 20]} />
-        <meshStandardMaterial {...gold} />
+      <mesh position-y={(0.12 + POST_TOP) / 2}>
+        <boxGeometry args={[POST_W, POST_TOP - 0.12, POST_W]} />
+        {mat}
       </mesh>
-      <mesh position-y={1.0}>
-        <sphereGeometry args={[0.036, 32, 24]} />
-        <meshStandardMaterial {...gold} />
+      {/* pyramid cap: a cone with only 4 sides is a pyramid; turned 45° so
+          its faces line up with the square post */}
+      <mesh position-y={POST_TOP + 0.022} rotation-y={Math.PI / 4}>
+        <cylinderGeometry args={[0, POST_W * 0.78, 0.045, 4]} />
+        {mat}
+      </mesh>
+      {/* a dark iron band just under the cap */}
+      <mesh position-y={POST_TOP - 0.03}>
+        <boxGeometry args={[POST_W + 0.006, 0.018, POST_W + 0.006]} />
+        <meshStandardMaterial color="#2b2723" metalness={0.6} roughness={0.7} />
       </mesh>
     </group>
   )
 }
 
 /**
- * A velvet rope hanging between x = a and x = b. The curve is a catenary
- * (the shape real rope hangs in — steep near the hooks, flatter at the
- * bottom), turned into a tube. meshPhysicalMaterial's "sheen" gives fabric
- * its soft glow at grazing angles, which is what makes it read as velvet.
- * Each end gets a gold cap and a hook over the post.
+ * Three-strand twisted rope geometry. We start from a TubeGeometry (a circle
+ * swept along a curve) and push each vertex in or out along its normal, so
+ * the radius ripples in a helix: three bumps around the rope that rotate as
+ * they travel along it. That is exactly what a laid rope's strands look like.
+ * The grooves between strands are also darkened with vertex colours (a
+ * colour stored on each vertex) so the twist reads even under flat light.
  */
-function Rope({ a, b, y, sag = 0.3 }) {
-  const { curve, ends } = useMemo(() => {
+function makeTwistedRope(curve, radius) {
+  const length = curve.getLength()
+  const tubular = Math.max(64, Math.round(length / 0.006))
+  const radial = 24 // must be a multiple of 3 (three strands)
+  const geo = new TubeGeometry(curve, tubular, radius, radial, false)
+  const pos = geo.attributes.position
+  const nrm = geo.attributes.normal
+  const colors = new Float32Array(pos.count * 3)
+  const lay = 0.11 // metres for one strand to go once around the rope
+  const light = new Color('#d2c9b4') // greyed straw, so the rope reads sun-bleached, not gold
+  const dark = new Color('#6b6250')
+  const c = new Color()
+  for (let i = 0; i <= tubular; i++) {
+    const s = (i / tubular) * length
+    for (let j = 0; j <= radial; j++) {
+      const k = i * (radial + 1) + j
+      const theta = (j / radial) * Math.PI * 2
+      // phase in [0,1): 0 = crest of a strand, 0.5 = the groove between two
+      const phase = ((3 * theta) / (Math.PI * 2) - (3 * s) / lay) % 1
+      const p = phase < 0 ? phase + 1 : phase
+      const crest = Math.cos(p * Math.PI * 2) * 0.5 + 0.5 // 1 on crest, 0 in groove
+      const bump = radius * (0.22 * Math.sqrt(crest) - 0.12)
+      pos.setXYZ(k, pos.getX(k) + nrm.getX(k) * bump, pos.getY(k) + nrm.getY(k) * bump, pos.getZ(k) + nrm.getZ(k) * bump)
+      c.copy(dark).lerp(light, 0.35 + 0.65 * Math.sqrt(crest))
+      colors.set([c.r, c.g, c.b], k * 3)
+    }
+  }
+  geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  return geo
+}
+
+/**
+ * A thick hemp rope hanging between x = a and x = b (both at post centres,
+ * so each end disappears into its post). The curve is a catenary — the
+ * shape real rope hangs in, steep near the posts and flatter at the bottom.
+ * A short band of dark twine "whipping" binds the rope where it enters each post.
+ */
+function Rope({ a, b, y, sag = 0.16 }) {
+  const { geometry, whips } = useMemo(() => {
     const k = 2.4
     const pts = Array.from({ length: 33 }, (_, i) => {
       const t = i / 32
       const u = 2 * t - 1
       const drop = 1 - (Math.cosh(k * u) - 1) / (Math.cosh(k) - 1)
-      return new Vector3(a + (b - a) * t, y - 0.03 - sag * drop, 0)
+      return new Vector3(a + (b - a) * t, y - sag * drop, 0)
     })
-    const c = new CatmullRomCurve3(pts)
-    const up = new Vector3(0, 1, 0)
-    const end = (t, sign) => {
-      const tangent = c.getTangentAt(t).multiplyScalar(sign) // pointing into the rope
-      const p = c.getPointAt(t)
-      return {
-        cap: p.clone().addScaledVector(tangent, 0.025).toArray(),
-        quat: new Quaternion().setFromUnitVectors(up, tangent).toArray(),
-        hook: [p.x - sign * 0.012, y, 0],
-      }
+    const curve = new CatmullRomCurve3(pts)
+    const len = curve.getLength()
+    const off = (POST_W / 2 + 0.03) / len // just outside the post face
+    const whip = (t) => {
+      const p = curve.getPointAt(t)
+      const tan = curve.getTangentAt(t)
+      return { pos: p.toArray(), rotZ: Math.atan2(tan.y, tan.x) - Math.PI / 2 }
     }
-    return { curve: c, ends: [end(0, 1), end(1, -1)] }
+    return { geometry: makeTwistedRope(curve, 0.026), whips: [whip(off), whip(1 - off)] }
   }, [a, b, y, sag])
+
+  const fibre = useMemo(() => {
+    const t = hempFibreTexture().clone()
+    t.repeat.set(Math.max(1, Math.round(Math.abs(b - a) / 0.05)), 2)
+    t.needsUpdate = true
+    return t
+  }, [a, b])
 
   return (
     <group>
-      <mesh>
-        <tubeGeometry args={[curve, 64, 0.024, 14, false]} />
-        <meshPhysicalMaterial color="#b3121c" roughness={0.85} sheen={1} sheenRoughness={0.45} sheenColor="#ff5a5a" />
+      <mesh geometry={geometry}>
+        {/* vertexColors multiplies the fibre texture by the strand shading */}
+        <meshStandardMaterial map={fibre} vertexColors roughness={0.95} />
       </mesh>
-      {ends.map((e, i) => (
-        <group key={i}>
-          <mesh position={e.cap} quaternion={e.quat}>
-            <cylinderGeometry args={[0.03, 0.03, 0.06, 24]} />
-            <meshStandardMaterial {...gold} />
-          </mesh>
-          {/* hook: a small half-ring over the post's top collar */}
-          <mesh position={e.hook} rotation-y={Math.PI / 2}>
-            <torusGeometry args={[0.012, 0.004, 8, 16, Math.PI]} />
-            <meshStandardMaterial {...gold} />
-          </mesh>
-        </group>
+      {whips.map((w, i) => (
+        <mesh key={i} position={w.pos} rotation-z={w.rotZ}>
+          <cylinderGeometry args={[0.03, 0.03, 0.035, 20]} />
+          <meshStandardMaterial color="#4a3c2a" roughness={0.95} />
+        </mesh>
       ))}
     </group>
   )
 }
 
 /**
- * Stanchion barrier: `posts` posts spread over `span` metres, joined by
- * ropes. Museums rope off floor objects, not glazed works on the wall.
+ * Rope barrier: `posts` wooden posts spread over `span` metres, joined by
+ * hemp ropes. Museums rope off floor objects, not glazed works on the wall.
  */
 export function Stanchions({ position, rotationY = 0, span = 1.6, posts = 2 }) {
   const xs = Array.from({ length: posts }, (_, i) => -span / 2 + (span * i) / (posts - 1))
   return (
     <group position={position} rotation-y={rotationY}>
       {xs.map((x) => <Post key={x} x={x} />)}
-      {xs.slice(1).map((x, i) => <Rope key={x} a={xs[i] + 0.035} b={x - 0.035} y={ROPE_Y} />)}
+      {xs.slice(1).map((x, i) => <Rope key={x} a={xs[i]} b={x} y={ROPE_Y} />)}
     </group>
   )
 }
@@ -131,7 +164,7 @@ export function StanchionSquare({ size = 1.5 }) {
         <group key={side} rotation-y={(side * Math.PI) / 2}>
           <group position={[0, 0, h]}>
             <Post x={-h} />
-            <Rope a={-h + 0.035} b={h - 0.035} y={ROPE_Y} />
+            <Rope a={-h} b={h} y={ROPE_Y} />
           </group>
         </group>
       ))}

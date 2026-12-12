@@ -71,7 +71,7 @@ export default function PlinthObject({ object, position, rotationY, realLight = 
           <group {...clickable(onSelect)}>
             <Vitrine object={object} />
           </group>
-          {/* brass tent sign on the column top, on the side facing the doorway
+          {/* iron tent sign on the boulder's cut top, on the side facing the doorway
               (the back wall, −z), turned so its lettering faces visitors walking in */}
           <TableSign position-z={-(CASE.d / 2 + 0.06)} rotation-y={Math.PI} onSelect={onSelect} />
         </group>

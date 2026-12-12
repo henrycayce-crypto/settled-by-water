@@ -1,240 +1,173 @@
-import { useMemo } from 'react'
-import { Shape, ExtrudeGeometry, LatheGeometry, TubeGeometry, Curve, Vector2, Vector3 } from 'three'
+import { IcosahedronGeometry, Float32BufferAttribute, Color } from 'three'
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { boulderStoneTextures } from './textures'
 
-// A classical display column: round moulded base, fluted shaft, and a
-// carved capital (two tiers of acanthus leaves, corner scrolls and
-// rosettes) under a round rolled top. Built entirely from procedural
-// geometry. All sizes in metres; origin on the floor at the column's centre.
+// A weathered upright boulder, like a standing stone on the shore, whose top
+// has been cut flat to carry the glass case. Built procedurally: start from a
+// finely divided sphere (an icosahedron) and push every vertex in or out with
+// smooth random "noise", so the surface is lumpy like real rock rather than a
+// perfect ball. All sizes in metres; origin on the floor at the stone's centre.
 
-const stone = { color: '#f4f1ea', roughness: 0.6 }
-const SHAFT = { r: 0.2, bottom: 0.23, top: 0.74, flutes: 20, depth: 0.014 }
-export const PEDESTAL_TOP = 1.07
+export const PEDESTAL_TOP = 1.07 // the flat top; the vitrine sits on it
 
-/** Points of a circular arc in [r, y] profile space (angles in radians). */
-function arc(cx, cy, rad, from, to, steps = 8) {
-  return Array.from({ length: steps + 1 }, (_, i) => {
-    const a = from + ((to - from) * i) / steps
-    return [cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]
-  })
+const SHAPE = {
+  rx: 0.42, // half-width across x at the widest (before noise)
+  rz: 0.38, // half-depth across z
+  cy: 0.6, // centre height of the underlying egg shape (its base is sunk below the floor)
+  hy: 1.0, // half-height of the egg shape; the part above PEDESTAL_TOP is sliced off
+  seed: 7,
+}
+// Broad flattened faces: [compass angle (radians), distance from the centre in m].
+const FACES = [[0.35, 0.33], [2.55, 0.34], [4.3, 0.33]]
+const TILE = 0.5 // metres per repeat of the grain texture
+
+// --- Seeded 3D value noise --------------------------------------------------
+// "Noise" is a smooth random field: nearby points get similar values, so it
+// makes gentle lumps instead of spiky static. Several layers of it at
+// increasing detail ("octaves") add big swells, then smaller knobs.
+
+function hash3(x, y, z, seed) {
+  let h = (x * 374761393 + y * 668265263 + z * 2147483647 + seed * 1442695041) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
 }
 
-// Lathe profiles ([radius, height]), spun around the vertical axis.
-const BASE = [
-  [0, 0], [0.29, 0], ...arc(0.29, 0.035, 0.035, -Math.PI / 2, Math.PI / 2, 10), // rounded plinth
-  [0.27, 0.075], ...arc(0.255, 0.108, 0.033, -Math.PI / 2, Math.PI / 2, 10), // lower torus
-  [0.24, 0.145], ...arc(0.248, 0.165, 0.018, -Math.PI / 2, -Math.PI * 1.5, 8).map(([r, y]) => [r - 0.03, y]), // scotia (concave)
-  [0.232, 0.188], ...arc(0.22, 0.204, 0.016, -Math.PI / 2, Math.PI / 2, 8), // upper torus
-  [0.205, 0.222], [SHAFT.r, SHAFT.bottom], [0, SHAFT.bottom],
-]
-const BELL = [[0, 0.75], [0.19, 0.75], [0.19, 0.78], [0.197, 0.85], [0.212, 0.92], [0.235, 0.972], [0.262, 1.008], [0, 1.008]]
-const ABACUS = [[0, 1.006], [0.27, 1.006], ...arc(0.27, 1.038, 0.032, -Math.PI / 2, Math.PI / 2, 12), [0, PEDESTAL_TOP]]
+function valueNoise(x, y, z, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z)
+  const fx = x - xi, fy = y - yi, fz = z - zi
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), sz = fz * fz * (3 - 2 * fz)
+  const lerp = (a, b, t) => a + (b - a) * t
+  const c = (dx, dy, dz) => hash3(xi + dx, yi + dy, zi + dz, seed)
+  return lerp(
+    lerp(lerp(c(0, 0, 0), c(1, 0, 0), sx), lerp(c(0, 1, 0), c(1, 1, 0), sx), sy),
+    lerp(lerp(c(0, 0, 1), c(1, 0, 1), sx), lerp(c(0, 1, 1), c(1, 1, 1), sx), sy),
+    sz,
+  ) * 2 - 1 // -1..1
+}
 
-/**
- * Radius and slope of the capital's bell at height y, read from the BELL
- * profile (piecewise linear). Decorations use these to sit flush on it.
- * Returns { r, tilt } where tilt is the surface's lean from vertical (radians).
- */
-function bellAt(y) {
-  const pts = BELL.filter(([r]) => r > 0)
-  for (let i = 1; i < pts.length; i++) {
-    const [r0, y0] = pts[i - 1]
-    const [r1, y1] = pts[i]
-    if (y <= y1 || i === pts.length - 1) {
-      const t = Math.min(1, Math.max(0, (y - y0) / (y1 - y0)))
-      return { r: r0 + (r1 - r0) * t, tilt: Math.atan2(r1 - r0, y1 - y0) }
-    }
+function fbm(x, y, z, seed, octaves = 4) {
+  let sum = 0, amp = 1, freq = 1, norm = 0
+  for (let o = 0; o < octaves; o++) {
+    sum += valueNoise(x * freq, y * freq, z * freq, seed + o * 17) * amp
+    norm += amp
+    amp *= 0.5
+    freq *= 2.1
   }
+  return sum / norm
 }
 
-/**
- * Seat something flat on the bell: its local origin goes on the surface at
- * height y, rotated so local +z is the surface normal and local +y runs up
- * the slope. `lift` pushes it out along the normal.
- */
-function onBell(y, lift = 0) {
-  const { r, tilt } = bellAt(y)
-  return { position: [0, y - Math.sin(tilt) * lift, r + Math.cos(tilt) * lift], tilt }
-}
+// --- Geometry ---------------------------------------------------------------
 
-function Turned({ profile, segments = 64 }) {
-  const geo = useMemo(() => new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments), [profile, segments])
-  return (
-    <mesh geometry={geo}>
-      <meshStandardMaterial {...stone} />
-    </mesh>
-  )
-}
+function makeBoulder() {
+  const { rx, rz, cy, hy, seed } = SHAPE
+  // detail 28 ≈ 17,000 triangles: fine enough for smooth lumps and a clean cut.
+  let geo = new IcosahedronGeometry(1, 28)
+  geo.deleteAttribute('normal')
+  geo.deleteAttribute('uv')
+  // The sphere comes as separate triangles; merging shared corners lets the
+  // lighting blend smoothly across them (smooth shading).
+  geo = mergeVertices(geo)
 
-/** Fluted shaft: a circle with concave grooves, extruded upward. */
-function FlutedShaft() {
-  const geo = useMemo(() => {
-    const { r, flutes, depth, bottom, top } = SHAFT
-    const s = new Shape()
-    const per = 14 // samples per flute
-    for (let f = 0; f < flutes; f++) {
-      for (let i = 0; i < per; i++) {
-        const u = i / per // 0..1 across one flute + fillet
-        const a = ((f + u) / flutes) * Math.PI * 2
-        const fluteU = u / 0.82 // groove occupies 82%, flat fillet the rest
-        const rad = fluteU <= 1 ? r - depth * Math.sin(Math.PI * fluteU) : r
-        const x = Math.cos(a) * rad
-        const y = Math.sin(a) * rad
-        f === 0 && i === 0 ? s.moveTo(x, y) : s.lineTo(x, y)
+  const pos = geo.attributes.position
+  const colors = new Float32Array(pos.count * 3)
+  const col = new Color()
+  for (let i = 0; i < pos.count; i++) {
+    const dx = pos.getX(i), dy = pos.getY(i), dz = pos.getZ(i) // unit direction
+    // Big swells, then smaller knobs; mostly outward-or-inward along the direction.
+    // The low-frequency "big" layer is strong so the outline itself is uneven,
+    // not just the surface.
+    const big = fbm(dx * 0.8, dy * 0.7, dz * 0.8, seed, 3)
+    const mid = fbm(dx * 2.3, dy * 2.3, dz * 2.3, seed + 57, 2)
+    const small = fbm(dx * 4.5, dy * 4.5, dz * 4.5, seed + 101, 4)
+    // Uneven cross-section: the radius also varies with the compass angle
+    // around the stone, so a slice through it is a lopsided oval, not an ellipse.
+    const ang = Math.atan2(dz, dx)
+    const around = 0.09 * Math.cos(2 * (ang - 0.6)) + 0.05 * Math.cos(3 * ang + 1.9)
+      + 0.08 * fbm(Math.cos(ang) * 1.2 + 3, dy * 0.9, Math.sin(ang) * 1.2, seed + 303, 2)
+    let y = cy + dy * hy * (1 + big * 0.06)
+    const h = Math.min(1, Math.max(0, y / PEDESTAL_TOP)) // 0 at the floor, 1 at the top
+    // Ease the big lumps off near the cut so the flat top stays wide enough
+    // for the case and sign; the sides below keep their full irregularity.
+    const ease = 1 - 0.7 * Math.min(1, Math.max(0, (h - 0.7) / 0.3)) ** 2
+    const bump = 1 + (big * 0.3 + around) * ease + mid * 0.07 + small * 0.035
+    // Broader at the foot, narrower towards the top.
+    const taper = 1.12 - 0.19 * h + 0.1 * (1 - h) ** 2
+    // A heavy shoulder on one side (+x) at about mid-height,
+    // so the two sides of the silhouette are not mirror images; the top also
+    // drifts a little sideways, so the stone leans rather than standing dead upright.
+    const shoulder = 1 + 0.3 * Math.max(0, dx + 0.2 * dz) * Math.sin(Math.PI * Math.min(1, h * 1.15))
+    let x = dx * rx * bump * taper * shoulder + 0.06 * h * h
+    let z = dz * rz * bump * taper * (1 - 0.05 * h)
+    // Three broad weathered faces: wherever the rock pokes out past an
+    // imaginary plane, push most of it back, which flattens that side.
+    for (const [fa, lim] of FACES) {
+      const nx = Math.cos(fa), nz = Math.sin(fa)
+      const over = x * nx + z * nz - lim * (1.06 - 0.12 * h)
+      if (over > 0) { x -= nx * over * 0.8; z -= nz * over * 0.8 }
+    }
+    // The saw cut: everything above the top is sliced off to a level face.
+    const cut = y >= PEDESTAL_TOP
+    if (cut) y = PEDESTAL_TOP
+    pos.setXYZ(i, x, y, z)
+
+    // Large-scale colour mottling stored per vertex (a colour multiplier the
+    // material blends with its texture): darker, damper towards the foot,
+    // a fresher, slightly paler face where the top was cut.
+    const m = fbm(dx * 2.4 + 5, dy * 2.4, dz * 2.4, seed + 202, 3)
+    let v = 0.88 + m * 0.55
+    v *= 0.62 + 0.38 * Math.min(1, Math.max(0, (y + 0.05) / 0.45))
+    if (cut) v *= 1.12
+    // The 1.03 on red warms the grey slightly, so the stone sits with the
+    // warm-grey timber floor instead of reading as blue-grey concrete.
+    col.setRGB(v * 1.03 * (1 + m * 0.04), v, v * (1 - m * 0.03))
+    colors.set([col.r, col.g, col.b], i * 3)
+  }
+  geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+
+  // Texture coordinates (UVs) say where on the texture each corner samples.
+  // A sphere has no natural flat layout, so we wrap the texture around the
+  // sides like a label on a can, and lay it flat across the cut top.
+  geo = geo.toNonIndexed()
+  const p = geo.attributes.position
+  const uv = new Float32Array(p.count * 2)
+  const turns = 4 // whole repeats around, so the wrap has no visible join
+  for (let t = 0; t < p.count; t += 3) {
+    const top = [0, 1, 2].every((k) => p.getY(t + k) >= PEDESTAL_TOP - 1e-6)
+    const us = []
+    for (let k = 0; k < 3; k++) {
+      const x = p.getX(t + k), y = p.getY(t + k), z = p.getZ(t + k)
+      if (top) {
+        uv[(t + k) * 2] = x / TILE
+        uv[(t + k) * 2 + 1] = z / TILE
+      } else {
+        us.push(((Math.atan2(z, x) / (Math.PI * 2)) + 0.5) * turns)
+        uv[(t + k) * 2 + 1] = y / TILE
       }
     }
-    s.closePath()
-    const g = new ExtrudeGeometry(s, { depth: top - bottom, bevelEnabled: false, curveSegments: 1 })
-    g.rotateX(-Math.PI / 2) // extrude direction (z) → up (y)
-    g.translate(0, bottom, 0)
-    g.computeVertexNormals()
-    return g
-  }, [])
-  return (
-    <mesh geometry={geo}>
-      <meshStandardMaterial {...stone} />
-    </mesh>
-  )
-}
-
-/** Acanthus leaf outline: broad base, lobed edges, rounded tip (local x/y, base centre at origin). */
-function leafShape(w, h) {
-  const s = new Shape()
-  // [x, y] lobe points up the right edge; mirrored for the left.
-  const right = [[0.34, 0], [0.5, 0.22], [0.36, 0.3], [0.5, 0.5], [0.33, 0.58], [0.4, 0.76], [0.2, 0.84]]
-  s.moveTo(-0.34 * w, 0)
-  s.lineTo(0.34 * w, 0)
-  for (let i = 1; i < right.length; i++) {
-    const [x0, y0] = right[i - 1]
-    const [x1, y1] = right[i]
-    s.quadraticCurveTo(((x0 + x1) / 2 + 0.06) * w, ((y0 + y1) / 2) * h, x1 * w, y1 * h)
+    if (!top) {
+      // A triangle straddling the wrap point would smear the whole texture
+      // across itself; shift its low-u corners up by one full wrap.
+      const wrap = Math.max(...us) - Math.min(...us) > turns / 2
+      us.forEach((u, k) => { uv[(t + k) * 2] = wrap && u < turns / 2 ? u + turns : u })
+    }
   }
-  s.quadraticCurveTo(0.12 * w, h * 1.02, 0, h)
-  s.quadraticCurveTo(-0.12 * w, h * 1.02, -0.2 * w, 0.84 * h)
-  for (let i = right.length - 1; i > 0; i--) {
-    const [x0, y0] = right[i]
-    const [x1, y1] = right[i - 1]
-    s.quadraticCurveTo(-((x0 + x1) / 2 + 0.06) * w, ((y0 + y1) / 2) * h, -x1 * w, y1 * h)
-  }
-  return s
+  geo.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  return geo
 }
 
-/**
- * One tier of leaves around the bell, pressed flat against it. Each leaf's
- * midpoint sits on the bell surface and the leaf is tilted to the bell's
- * slope at that height, so it lies parallel to the flare.
- */
-function LeafTier({ count, y, height, width, offset = 0, lift = 0.004 }) {
-  const geo = useMemo(
-    () => new ExtrudeGeometry(leafShape(width, height), {
-      depth: 0.005, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 2, curveSegments: 6,
-    }),
-    [width, height],
-  )
-  const mid = y + height / 2
-  const { position: [, my, mz], tilt } = onBell(mid, lift)
-  // Step back from the midpoint, down the slope, to the leaf's base.
-  const base = [0, my - (height / 2) * Math.cos(tilt), mz - (height / 2) * Math.sin(tilt)]
-
-  return Array.from({ length: count }, (_, i) => {
-    const a = offset + (i / count) * Math.PI * 2
-    return (
-      // Rotating the group by `a` around y makes local +z point radially
-      // outward; rotation-x = +tilt tips the top of the leaf outward,
-      // matching the flare (rotating local +y about x gives (0, cos, sin)).
-      <group key={i} rotation-y={a}>
-        <group position={base} rotation-x={tilt}>
-          <mesh geometry={geo}>
-            <meshStandardMaterial {...stone} />
-          </mesh>
-          {/* midrib */}
-          <mesh position={[0, height * 0.45, 0.009]}>
-            <boxGeometry args={[0.008, height * 0.85, 0.004]} />
-            <meshStandardMaterial {...stone} />
-          </mesh>
-          {/* tip rolling slightly forward */}
-          <mesh position={[0, height * 0.97, 0.012]} rotation-y={Math.PI / 2}>
-            <torusGeometry args={[0.014, 0.007, 10, 20, Math.PI * 1.2]} />
-            <meshStandardMaterial {...stone} />
-          </mesh>
-        </group>
-      </group>
-    )
-  })
-}
-
-/** A flat spiral, for the corner scrolls (volutes). */
-class Spiral extends Curve {
-  getPoint(t, target = new Vector3()) {
-    const a = t * Math.PI * 3.2
-    const r = 0.052 * (1 - t * 0.8)
-    return target.set(Math.cos(a) * r, Math.sin(a) * r, 0)
-  }
-}
-
-function Volutes({ y }) {
-  const geo = useMemo(() => new TubeGeometry(new Spiral(), 64, 0.011, 8, false), [])
-  const { position, tilt } = onBell(y, 0.011) // lifted by the tube radius so its back touches
-  return [0, 1, 2, 3].map((i) => (
-    <group key={i} rotation-y={Math.PI / 4 + (i * Math.PI) / 2}>
-      <group position={position} rotation-x={tilt}>
-        <mesh geometry={geo}>
-          <meshStandardMaterial {...stone} />
-        </mesh>
-        <mesh position-z={0.004}>
-          <sphereGeometry args={[0.015, 12, 10]} />
-          <meshStandardMaterial {...stone} />
-        </mesh>
-      </group>
-    </group>
-  ))
-}
-
-/** Small carved flowers on each face, just under the top. */
-function Rosettes({ y }) {
-  const { position, tilt } = onBell(y, 0.012)
-  return [0, 1, 2, 3].map((i) => (
-    <group key={i} rotation-y={(i * Math.PI) / 2}>
-      <group position={position} rotation-x={tilt}>
-        <mesh scale={1.4}>
-          <sphereGeometry args={[0.014, 14, 10]} />
-          <meshStandardMaterial {...stone} />
-        </mesh>
-        {Array.from({ length: 6 }, (_, p) => {
-          const a = (p / 6) * Math.PI * 2
-          return (
-            <mesh key={p} position={[Math.cos(a) * 0.03, Math.sin(a) * 0.03, -0.004]} scale={[1.4, 1.4, 0.7]}>
-              <sphereGeometry args={[0.012, 10, 8]} />
-              <meshStandardMaterial {...stone} />
-            </mesh>
-          )
-        })}
-      </group>
-    </group>
-  ))
-}
+let boulderGeo // built once and shared by every pedestal
+const getBoulder = () => (boulderGeo ??= makeBoulder())
 
 export default function Pedestal() {
+  const geo = getBoulder()
+  const { map, bumpMap } = boulderStoneTextures() // cached: drawn once
   return (
-    <group>
-      <Turned profile={BASE} />
-      <FlutedShaft />
-      {/* fillet ring hiding the flute ends at the bottom */}
-      <mesh position-y={SHAFT.bottom + 0.006} rotation-x={Math.PI / 2}>
-        <torusGeometry args={[SHAFT.r, 0.01, 8, 64]} />
-        <meshStandardMaterial {...stone} />
-      </mesh>
-      {/* astragal ring where the shaft meets the capital */}
-      <mesh position-y={SHAFT.top + 0.008} rotation-x={Math.PI / 2}>
-        <torusGeometry args={[SHAFT.r, 0.014, 10, 64]} />
-        <meshStandardMaterial {...stone} />
-      </mesh>
-      <Turned profile={BELL} />
-      <LeafTier count={8} y={0.765} height={0.12} width={0.13} />
-      {/* upper tier sits slightly proud so it overlaps the lower leaves cleanly */}
-      <LeafTier count={8} y={0.835} height={0.12} width={0.14} offset={Math.PI / 8} lift={0.01} />
-      <Volutes y={0.95} />
-      <Rosettes y={0.955} />
-      <Turned profile={ABACUS} />
-    </group>
+    <mesh geometry={geo}>
+      {/* vertexColors multiplies the texture by the per-vertex mottling;
+          a bump map fakes fine surface relief without extra triangles */}
+      <meshStandardMaterial map={map} bumpMap={bumpMap} bumpScale={2.5} vertexColors
+        color="#ffffff" roughness={0.93} metalness={0} />
+    </mesh>
   )
 }

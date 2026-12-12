@@ -105,23 +105,24 @@ function drawLabel(object, number) {
   return { canvas, contentH }
 }
 
-/** Brass post and base for a label standing on the floor. */
+/** Dark iron post and base for a label standing on the floor. */
 function Stand({ cardBottom }) {
-  const brass = { color: '#b8955a', metalness: 1, roughness: 0.35 }
+  // Dark forged iron, matching the bands on the rope posts.
+  const iron = { color: '#2b2723', metalness: 0.6, roughness: 0.7 }
   return (
     <group position-y={-cardBottom - LABEL.h / 2}>
       <mesh position-y={0.01}>
         <cylinderGeometry args={[0.16, 0.18, 0.02, 32]} />
-        <meshStandardMaterial {...brass} />
+        <meshStandardMaterial {...iron} />
       </mesh>
       <mesh position={[0, cardBottom / 2, -0.02]}>
         <cylinderGeometry args={[0.018, 0.018, cardBottom, 12]} />
-        <meshStandardMaterial {...brass} />
+        <meshStandardMaterial {...iron} />
       </mesh>
       {/* backing plate the card is mounted on */}
       <mesh position={[0, cardBottom + LABEL.h / 2, -0.012]}>
         <boxGeometry args={[LABEL.w + 0.03, LABEL.h + 0.03, 0.012]} />
-        <meshStandardMaterial {...brass} />
+        <meshStandardMaterial {...iron} />
       </mesh>
     </group>
   )

@@ -13,9 +13,11 @@ function rng(seed) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296)
 }
 
-function makeCanvas(size = SIZE) {
+// Width and height default to a square SIZE; pass both for a non-square canvas.
+function makeCanvas(size = SIZE, height = size) {
   const c = document.createElement('canvas')
-  c.width = c.height = size
+  c.width = size
+  c.height = height
   return [c, c.getContext('2d')]
 }
 
@@ -209,6 +211,312 @@ export const woodTextures = () => cached('wood', () => {
   return { map: toTexture(c), roughnessMap: toTexture(rc, { color: false }) }
 })
 
+// ---------------------------------------------------------------------------
+// Shore materials: split-cedar wall planks and a weathered dock floor.
+
+/** Split a strip of `total` px into boards of random width (min..max px) that sum exactly to total. */
+function boardWidths(rand, total, min, max) {
+  const w = []
+  let sum = 0
+  while (sum < total) {
+    const next = min + rand() * (max - min)
+    w.push(next)
+    sum += next
+  }
+  const k = total / sum // stretch/shrink every board a little so they fill the tile exactly
+  return w.map((x) => x * k)
+}
+
+/** A long grain line running down the tile that wraps seamlessly top-to-bottom. */
+function grainLine(ctx, x, amp, waves, phase, step = 16) {
+  ctx.beginPath()
+  for (let y = 0; y <= SIZE; y += step) {
+    // `waves` is a whole number, so the line ends exactly where it started (seamless).
+    const xx = x + Math.sin((y / SIZE) * Math.PI * 2 * waves + phase) * amp
+    y === 0 ? ctx.moveTo(xx, y) : ctx.lineTo(xx, y)
+  }
+  ctx.stroke()
+}
+
+export const CEDAR_TILE_METERS = 2.4
+
+/**
+ * Dark split-cedar wall planks, standing vertically (one tile = 2.4 m square,
+ * boards 0.12–0.32 m wide). Returns { map, bumpMap }. Hand-split boards are
+ * ridged along the grain, so the bump map is strongest there, and the seams
+ * between boards are deep and dark.
+ */
+export const cedarTextures = () => cached('cedar', () => {
+  const [c, g] = makeCanvas()
+  const [bc, bg] = makeCanvas()
+  const rand = rng(1717)
+  const px = SIZE / CEDAR_TILE_METERS // pixels per metre
+  const widths = boardWidths(rand, SIZE, 0.12 * px, 0.32 * px)
+  const seam = 5
+
+  let x = 0
+  for (const w of widths) {
+    const r = rng(Math.floor(rand() * 1e9))
+    // Weathered red cedar gone dark: deep brown with a hint of red, each board its own shade.
+    const h = 18 + (r() - 0.5) * 8
+    const s = 18 + (r() - 0.5) * 10
+    const l = 16 + (r() - 0.5) * 6
+    g.fillStyle = `hsl(${h},${s}%,${l}%)`
+    g.fillRect(x, 0, w, SIZE)
+    const base = 150 + Math.round((r() - 0.5) * 40) // boards sit at slightly different depths
+    bg.fillStyle = `rgb(${base},${base},${base})`
+    bg.fillRect(x, 0, w, SIZE)
+
+    g.save(); g.beginPath(); g.rect(x, 0, w, SIZE); g.clip()
+    bg.save(); bg.beginPath(); bg.rect(x, 0, w, SIZE); bg.clip()
+
+    // Soft vertical streaks of lighter and darker wood across the board.
+    for (let i = 0; i < 6; i++) {
+      const sx = x + r() * w
+      const sw = w * (0.1 + r() * 0.35)
+      const lighter = r() < 0.5
+      g.fillStyle = lighter ? `hsla(${h + 4},${s}%,${l + 8}%,${0.12 + r() * 0.12})` : `hsla(${h - 4},${s}%,${l - 6}%,0.18)`
+      g.fillRect(sx - sw / 2, 0, sw, SIZE)
+    }
+    // Grain: many fine, slightly wavy lines; ridges and grooves in the relief.
+    const lines = Math.round(w / 4)
+    for (let i = 0; i < lines; i++) {
+      const gx = x + r() * w
+      const amp = 0.5 + r() * 3
+      const waves = 1 + Math.floor(r() * 4)
+      const phase = r() * 10
+      const dark = r() < 0.65
+      g.strokeStyle = dark ? `hsla(${h - 5},${s + 5}%,${l - 8}%,${0.2 + r() * 0.35})` : `hsla(${h + 6},${s - 4}%,${l + 12}%,${0.08 + r() * 0.15})`
+      g.lineWidth = 0.6 + r() * 1.8
+      grainLine(g, gx, amp, waves, phase)
+      const v = dark ? 90 + Math.round(r() * 40) : 190 + Math.round(r() * 40)
+      bg.strokeStyle = `rgba(${v},${v},${v},${0.35 + r() * 0.4})`
+      bg.lineWidth = 1 + r() * 3
+      grainLine(bg, gx, amp, waves, phase)
+    }
+    // An occasional long split or check in the board.
+    if (r() < 0.35) {
+      const cx = x + w * (0.2 + r() * 0.6)
+      const y0 = r() * SIZE
+      const len = SIZE * (0.1 + r() * 0.3)
+      for (const off of [0, -SIZE, SIZE]) {
+        g.fillStyle = 'rgba(8,4,2,0.7)'
+        g.fillRect(cx, y0 + off, 2, len)
+        bg.fillStyle = 'rgba(0,0,0,0.9)'
+        bg.fillRect(cx, y0 + off, 2, len)
+      }
+    }
+    // Edges of each board darken and dip toward the seam (split boards are rounded off).
+    for (const [ex, dir] of [[x, 1], [x + w, -1]]) {
+      const grd = g.createLinearGradient(ex, 0, ex + dir * 14, 0)
+      grd.addColorStop(0, 'rgba(0,0,0,0.45)')
+      grd.addColorStop(1, 'rgba(0,0,0,0)')
+      g.fillStyle = grd
+      g.fillRect(Math.min(ex, ex + dir * 14), 0, 14, SIZE)
+      const bgrd = bg.createLinearGradient(ex, 0, ex + dir * 14, 0)
+      bgrd.addColorStop(0, 'rgba(0,0,0,0.6)')
+      bgrd.addColorStop(1, 'rgba(0,0,0,0)')
+      bg.fillStyle = bgrd
+      bg.fillRect(Math.min(ex, ex + dir * 14), 0, 14, SIZE)
+    }
+    g.restore(); bg.restore()
+
+    // The seam: a near-black gap between boards.
+    g.fillStyle = '#080504'
+    g.fillRect(x - seam / 2, 0, seam, SIZE)
+    bg.fillStyle = '#000'
+    bg.fillRect(x - seam / 2, 0, seam, SIZE)
+    x += w
+  }
+  // The seam at x = 0 also has to show at the right edge so the tile wraps.
+  g.fillStyle = '#080504'
+  g.fillRect(SIZE - seam / 2, 0, seam, SIZE)
+  bg.fillStyle = '#000'
+  bg.fillRect(SIZE - seam / 2, 0, seam, SIZE)
+
+  // Soften the relief slightly so ridges look rounded, not pixel-sharp.
+  const [bc2, bg2] = makeCanvas()
+  bg2.filter = 'blur(1px)'
+  bg2.drawImage(bc, 0, 0)
+  return { map: toTexture(c), bumpMap: toTexture(bc2, { color: false }) }
+})
+
+export const DOCK_TILE_METERS = 4
+
+/**
+ * Weathered brown dock planks, like an old pier deck: 0.18–0.28 m boards with
+ * open gaps, deep furrowed grain that bends round knots, the odd split, and
+ * rows of silver nail heads where the boards cross the joists underneath.
+ * One tile = 4 m square. Returns { map, roughnessMap, bumpMap }. The bump map
+ * is what makes the grain read as furrows: light = raised, dark = sunk.
+ */
+export const dockTextures = () => cached('dock2', () => {
+  const [c, g] = makeCanvas()
+  const [rc, rg] = makeCanvas()
+  const [bc, bg] = makeCanvas()
+  const rand = rng(2025)
+  const px = SIZE / DOCK_TILE_METERS
+  const widths = boardWidths(rand, SIZE, 0.18 * px, 0.28 * px)
+  const gap = 7
+  const JOISTS = 7 // nail rows per tile (about every 0.57 m); a whole number keeps the tile seamless
+
+  rg.fillStyle = '#e4e4e4'
+  rg.fillRect(0, 0, SIZE, SIZE)
+  bg.fillStyle = '#000'
+  bg.fillRect(0, 0, SIZE, SIZE)
+  g.fillStyle = '#0d0907'
+  g.fillRect(0, 0, SIZE, SIZE) // the dark showing through the gaps
+
+  function drawBoard(x, y, w, len, seed) {
+    const r = rng(seed)
+    const h = 24 + r() * 8 // warm brown, each board a little different
+    const s = 28 + r() * 14
+    const l = 30 + r() * 10
+    g.fillStyle = `hsl(${h},${s}%,${l}%)`
+    g.fillRect(x, y, w, len)
+    const rough = 215 + Math.round(r() * 35)
+    rg.fillStyle = `rgb(${rough},${rough},${rough})`
+    rg.fillRect(x, y, w, len)
+    bg.fillStyle = '#9a9a9a'
+    bg.fillRect(x, y, w, len)
+
+    // Knots: grain lines are pushed sideways around them.
+    const knots = []
+    const nk = r() < 0.35 ? 0 : 1 + Math.floor(r() * 2.4)
+    for (let i = 0; i < nk; i++) {
+      knots.push({ x: x + w * (0.2 + r() * 0.6), y: y + len * (0.1 + r() * 0.8), rx: 6 + r() * 10, ry: 9 + r() * 14 })
+    }
+    const deflect = (gx, yy) => {
+      let d = 0
+      for (const k of knots) {
+        const dy = (yy - k.y) / (k.ry * 3.2)
+        const side = gx < k.x ? -1 : 1
+        const near = Math.max(0, 1 - Math.abs(gx - k.x) / (k.rx * 5))
+        d += side * near * k.rx * 2.2 * Math.exp(-dy * dy)
+      }
+      return d
+    }
+
+    // Furrowed grain: many long lines, dark grooves with lighter ridges beside them.
+    const lines = 45 + Math.floor(r() * 30)
+    for (let i = 0; i < lines; i++) {
+      const gx = x + 2 + r() * (w - 4)
+      const amp = 0.6 + r() * 3
+      const freq = 0.003 + r() * 0.008
+      const phase = r() * 10
+      const dark = r() < 0.62
+      const a = dark ? 0.18 + r() * 0.35 : 0.08 + r() * 0.16
+      g.strokeStyle = dark ? `hsla(${h},${s}%,${l - 20}%,${a})` : `hsla(${h + 4},${s - 6}%,${l + 18}%,${a})`
+      g.lineWidth = dark ? 0.8 + r() * 2.2 : 0.6 + r() * 1.4
+      bg.strokeStyle = dark ? `rgba(20,20,20,${Math.min(1, a * 2.2)})` : `rgba(220,220,220,${a * 1.5})`
+      bg.lineWidth = g.lineWidth + 0.6
+      // Some grooves stop part-way, as weathered grain does.
+      const y1 = r() < 0.3 ? y + r() * len * 0.5 : y
+      const y2 = r() < 0.3 ? y + len * (0.5 + r() * 0.5) : y + len
+      for (const ctx of [g, bg]) {
+        ctx.beginPath()
+        for (let yy = y1; yy <= y2; yy += 8) {
+          const xx = gx + Math.sin(yy * freq + phase) * amp + deflect(gx, yy)
+          yy === y1 ? ctx.moveTo(xx, yy) : ctx.lineTo(xx, yy)
+        }
+        ctx.stroke()
+      }
+    }
+    // The knots themselves: a dark core with rings, sunk in the bump map.
+    for (const k of knots) {
+      for (let ring = 4; ring >= 0; ring--) {
+        const f = 1 + ring * 0.45
+        g.strokeStyle = `hsla(${h - 4},${s}%,${l - 14 - ring}%,${0.35 - ring * 0.04})`
+        g.lineWidth = 1.5
+        g.beginPath(); g.ellipse(k.x, k.y, k.rx * f, k.ry * f, 0, 0, Math.PI * 2); g.stroke()
+      }
+      g.fillStyle = `hsla(${h - 6},${s}%,${l - 20}%,0.85)`
+      g.beginPath(); g.ellipse(k.x, k.y, k.rx * 0.8, k.ry * 0.8, 0, 0, Math.PI * 2); g.fill()
+      bg.fillStyle = 'rgba(10,10,10,0.9)'
+      bg.beginPath(); bg.ellipse(k.x, k.y, k.rx * 0.6, k.ry * 0.6, 0, 0, Math.PI * 2); bg.fill()
+    }
+    // An occasional split running along the grain.
+    if (r() < 0.4) {
+      const sx = x + w * (0.15 + r() * 0.7)
+      const sy = y + r() * len * 0.8
+      const sl = 40 + r() * 160
+      for (const [ctx, col] of [[g, 'rgba(15,10,8,0.9)'], [bg, '#000']]) {
+        ctx.strokeStyle = col
+        ctx.lineWidth = 2 + r() * 2
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + (r() - 0.5) * 8, sy + sl); ctx.stroke()
+      }
+    }
+    // Sun-bleached and darker patches.
+    for (let i = 0; i < 4; i++) {
+      const py = y + r() * len
+      const pl = len * (0.08 + r() * 0.25)
+      g.fillStyle = r() < 0.5 ? `rgba(225,190,150,${0.04 + r() * 0.06})` : `rgba(20,12,8,${0.06 + r() * 0.1})`
+      g.fillRect(x, py, w, pl)
+    }
+    // Board ends: a dark butt joint.
+    g.fillStyle = '#0d0907'
+    g.fillRect(x, y, w, 4)
+    bg.fillStyle = '#000'
+    bg.fillRect(x, y, w, 4)
+    rg.fillStyle = '#ffffff'
+    rg.fillRect(x, y, w, 4)
+  }
+
+  /** A round galvanised nail head: dark rim, silver dome, bright highlight; raised in the bump map. */
+  function nail(nx, ny) {
+    for (const oy of [0, SIZE]) {
+      const yy = ny + oy
+      g.fillStyle = 'rgba(30,22,18,0.8)'
+      g.beginPath(); g.arc(nx, yy, 6.5, 0, Math.PI * 2); g.fill()
+      const grd = g.createRadialGradient(nx - 1.5, yy - 1.5, 0.5, nx, yy, 5)
+      grd.addColorStop(0, '#e8ecef')
+      grd.addColorStop(0.5, '#8d949a')
+      grd.addColorStop(1, '#3b3f43')
+      g.fillStyle = grd
+      g.beginPath(); g.arc(nx, yy, 5, 0, Math.PI * 2); g.fill()
+      bg.fillStyle = '#fff'
+      bg.beginPath(); bg.arc(nx, yy, 5, 0, Math.PI * 2); bg.fill()
+      rg.fillStyle = '#707070' // smoother metal catches a little more light
+      rg.beginPath(); rg.arc(nx, yy, 5, 0, Math.PI * 2); rg.fill()
+    }
+  }
+
+  let x = 0
+  for (const w of widths) {
+    // Boards for this column cover exactly [y0, y0 + SIZE); drawing each at
+    // y and y + SIZE makes the column wrap seamlessly.
+    const y0 = -rand() * SIZE * 0.6
+    let y = y0
+    for (const ctx of [g, rg, bg]) { ctx.save(); ctx.beginPath(); ctx.rect(x + gap / 2, 0, w - gap, SIZE); ctx.clip() }
+    while (y < y0 + SIZE) {
+      const len = Math.min(SIZE * (0.4 + rand() * 0.45), y0 + SIZE - y)
+      const seed = Math.floor(rand() * 1e9)
+      drawBoard(x + gap / 2, y, w - gap, len, seed)
+      drawBoard(x + gap / 2, y + SIZE, w - gap, len, seed)
+      y += len
+    }
+    // Nails where the board crosses each joist, slightly irregular.
+    for (let j = 0; j < JOISTS; j++) {
+      const jy = (j + 0.5) * (SIZE / JOISTS)
+      for (const f of [0.28, 0.72]) {
+        if (rand() < 0.15) continue // the odd nail is missing
+        nail(x + w * f + (rand() - 0.5) * 6, jy + (rand() - 0.5) * 14)
+      }
+    }
+    for (const ctx of [g, rg, bg]) ctx.restore()
+    x += w
+  }
+
+  const [bc2, bg2] = makeCanvas()
+  bg2.filter = 'blur(1px)'
+  bg2.drawImage(bc, 0, 0)
+  return {
+    map: toTexture(c),
+    roughnessMap: toTexture(rc, { color: false }),
+    bumpMap: toTexture(bc2, { color: false }),
+  }
+})
+
 /** Soft blurred rectangle (white on black) — used as an alphaMap for fake drop shadows. */
 export const softShadowTexture = () => cached('shadow', () => {
   const [c, g] = makeCanvas(256)
@@ -344,4 +652,156 @@ export const skyTextures = () => cached('sky', () => {
 
   const tex = (c) => toTexture(c, { wrap: false })
   return { far: tex(fc), mid: tex(mc), near: tex(nc) }
+})
+
+// ---------------------------------------------------------------------------
+// Rope-barrier textures (used by Furniture.jsx), shared by every post and rope.
+
+/**
+ * Weathered timber: silver-grey wood with long vertical grain lines, darker
+ * checks (drying cracks) and a little warm brown left in the grain — the look
+ * of a dock post that has stood in salt air for years.
+ */
+export const weatheredWoodTexture = () => cached('weatheredWood', () => {
+  const w = 256
+  const h = 1024
+  const [c, g] = makeCanvas(w, h)
+  const rand = rng(11)
+  g.fillStyle = '#8b8780'
+  g.fillRect(0, 0, w, h)
+  // broad tonal streaks
+  for (let i = 0; i < 40; i++) {
+    const x = rand() * w
+    const l = 40 + rand() * 25
+    g.fillStyle = `hsla(${30 + rand() * 10}, ${4 + rand() * 8}%, ${l}%, 0.25)`
+    g.fillRect(x, 0, 4 + rand() * 18, h)
+  }
+  // fine grain lines that wander slightly
+  for (let i = 0; i < 140; i++) {
+    let x = rand() * w
+    g.strokeStyle = rand() < 0.5 ? 'rgba(50,40,32,0.28)' : 'rgba(210,200,185,0.18)'
+    g.lineWidth = 0.6 + rand() * 1.2
+    g.beginPath()
+    g.moveTo(x, 0)
+    for (let y = 0; y <= h; y += 32) {
+      x += (rand() - 0.5) * 1.6
+      g.lineTo(x, y)
+    }
+    g.stroke()
+  }
+  // checks: short dark cracks along the grain
+  for (let i = 0; i < 18; i++) {
+    const x = rand() * w
+    const y = rand() * h
+    g.strokeStyle = 'rgba(25,20,16,0.6)'
+    g.lineWidth = 1 + rand() * 1.5
+    g.beginPath()
+    g.moveTo(x, y)
+    g.lineTo(x + (rand() - 0.5) * 3, y + 40 + rand() * 140)
+    g.stroke()
+  }
+  return toTexture(c)
+})
+
+/**
+ * Hemp fibre: fine strands laid diagonally, so the twisted rope looks hairy
+ * and matte rather than smooth plastic. U runs along the rope, V around it.
+ */
+export const hempFibreTexture = () => cached('hemp', () => {
+  const w = 256
+  const h = 256
+  const [c, g] = makeCanvas(w, h)
+  const rand = rng(23)
+  g.fillStyle = '#b5a888' // grey, sun-bleached straw rather than golden tan
+  g.fillRect(0, 0, w, h)
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * w
+    const y = rand() * h
+    const len = 10 + rand() * 30
+    const l = rand()
+    g.strokeStyle = l < 0.5 ? `rgba(110,85,50,${0.15 + rand() * 0.25})` : `rgba(240,225,190,${0.1 + rand() * 0.15})`
+    g.lineWidth = 0.6 + rand() * 0.9
+    // drawn twice, offset by the tile size, so strands wrap seamlessly
+    for (const [ox, oy] of [[0, 0], [-w, 0], [0, -h], [-w, -h]]) {
+      g.beginPath()
+      g.moveTo(x + ox, y + oy)
+      g.lineTo(x + ox + len, y + oy + len * 0.55)
+      g.stroke()
+    }
+  }
+  return toTexture(c)
+})
+
+/**
+ * The weathered-wood texture turned 90° (used by Bench.jsx), so its grain
+ * runs along a horizontal board instead of up a post. A cloned texture shares
+ * the same image; only how it's laid on the surface (rotation) differs.
+ */
+export const weatheredBoardTexture = () => cached('weatheredBoard', () => {
+  const t = weatheredWoodTexture().clone()
+  t.center.set(0.5, 0.5)
+  t.rotation = Math.PI / 2
+  t.needsUpdate = true
+  return t
+})
+
+/**
+ * Weathered boulder stone, one tile = about 0.5 m, wrapping seamlessly.
+ * Returns { map, bumpMap }. The colour map is a dark grey-brown with fine
+ * mineral grains and faint pale/dark weathering blotches; the bump map adds
+ * a granular, slightly pitted surface so the rock doesn't look polished.
+ * (Large-scale mottling is done per vertex in Pedestal.jsx instead.)
+ */
+export const boulderStoneTextures = () => cached('boulderStone', () => {
+  const s = 1024
+  const rand = rng(53)
+  const [c, g] = makeCanvas(s, s)
+  const [bc, b] = makeCanvas(s, s)
+  // Draw a shape 4 times, offset by the tile size, so it wraps seamlessly.
+  const wrapped = (ctx, x, y, r, style) => {
+    ctx.fillStyle = style
+    for (const ox of [0, -s, s]) {
+      for (const oy of [0, -s, s]) {
+        if (x + ox + r < 0 || x + ox - r > s || y + oy + r < 0 || y + oy - r > s) continue
+        ctx.beginPath()
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+  g.fillStyle = '#58524c'
+  g.fillRect(0, 0, s, s)
+  b.fillStyle = '#808080'
+  b.fillRect(0, 0, s, s)
+  // soft weathering blotches
+  for (let i = 0; i < 160; i++) {
+    const x = rand() * s
+    const y = rand() * s
+    const r = 20 + rand() * 90
+    const pale = rand() < 0.45
+    wrapped(g, x, y, r, pale ? `rgba(150,142,130,${0.04 + rand() * 0.06})` : `rgba(40,34,30,${0.05 + rand() * 0.08})`)
+    wrapped(b, x, y, r, pale ? 'rgba(160,160,160,0.05)' : 'rgba(90,90,90,0.06)')
+  }
+  // mineral grains: dark specks, pale feldspar flecks, a few warm iron-stained ones
+  for (let i = 0; i < 22000; i++) {
+    const x = rand() * s
+    const y = rand() * s
+    const r = 0.6 + rand() * rand() * 3.2
+    const k = rand()
+    const col = k < 0.7 ? `rgba(28,25,23,${0.25 + rand() * 0.35})`
+      : k < 0.93 ? `rgba(160,152,140,${0.12 + rand() * 0.2})`
+        : `rgba(120,86,58,${0.25 + rand() * 0.3})`
+    wrapped(g, x, y, r, col)
+    const v = 90 + Math.floor(rand() * 90)
+    wrapped(b, x, y, r * 1.2, `rgba(${v},${v},${v},0.55)`)
+  }
+  // small weathering pits: dark in both maps
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * s
+    const y = rand() * s
+    const r = 1.5 + rand() * 4
+    wrapped(g, x, y, r, 'rgba(30,27,25,0.35)')
+    wrapped(b, x, y, r, 'rgba(20,20,20,0.6)')
+  }
+  return { map: toTexture(c), bumpMap: toTexture(bc, { color: false }) }
 })

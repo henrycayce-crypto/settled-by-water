@@ -8,6 +8,8 @@ import PlinthObject from './PlinthObject'
 import Projection from './Projection'
 import { shown } from '../lib/labelText'
 import CameraRig from './CameraRig'
+import WaterLight from './WaterLight'
+import SeaCeiling from './SeaCeiling'
 import WallLabel from './WallLabel'
 import { Bench, TrackRail } from './Furniture'
 import { layoutObjects, layoutRails, layoutBenches, labelView, OVERVIEW, ROOM, DOOR } from '../lib/layout'
@@ -17,6 +19,9 @@ import { layoutObjects, layoutRails, layoutBenches, labelView, OVERVIEW, ROOM, D
 // objects beyond this get a fake glow. If phones struggle, swap this for a
 // small pool of lights that follow the tour.
 const MAX_PICTURE_LIGHTS = 7
+
+// Phones and tablets (a "coarse" pointer = a finger)
+const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
 
 // Starting view. Debug: ?cam=x,y,z&look=x,y,z overrides it (handy for
 // screenshots). Removed when the guided tour arrives.
@@ -49,7 +54,10 @@ export default function Museum({ content, stop, readingId = null, onRead, onSele
       // While the object viewer is open, stop rendering the gallery
       // ('never' pauses the render loop) so phones aren't drawing two scenes.
       frameloop={paused ? 'never' : 'always'}
-      dpr={[1, 2]}
+      // Pixel ratio: up to 2x on sharp laptop screens, but at most 1.5x on
+      // touch devices (phones), because the sea-ceiling shader runs once per
+      // pixel and a phone at 2x has a lot of pixels.
+      dpr={TOUCH ? [1, 1.5] : [1, 2]}
       camera={{ position: view.cam, fov: 55, near: 0.05, far: 100 }}
       // Tone mapping converts the renderer's bright HDR values to screen
       // colours. "Neutral" keeps whites white and colours true (the default,
@@ -63,34 +71,44 @@ export default function Museum({ content, stop, readingId = null, onRead, onSele
 
       {/* Environment lighting (image-based lighting): instead of loading an
           HDR photo, we build a tiny virtual "light studio" from glowing
-          rectangles (Lightformers) that roughly match the real room. Metals
-          like the gilt frames reflect it — that's what makes gold read as
-          gold. It's rendered once, so it costs nothing per frame. */}
+          rectangles (Lightformers): one large, dim teal panel across the
+          ceiling standing in for the sea overhead (so reflections match
+          what the visitor sees up there), plus the walls and doorway. Shiny
+          surfaces (metal fittings, the wet-sheen floor, glass) reflect it.
+          It's tinted a little cool, like daylight off the sea, while each
+          object keeps its own warm spotlight. It's rendered once, so it
+          costs nothing per frame. */}
       <Environment resolution={256} environmentIntensity={0.6}>
-        <color attach="background" args={['#cfc9bf']} />
-        {[-1, 1].map((sx) =>
-          [-1, 1].map((sz) => (
-            <Lightformer key={`${sx}${sz}`} form="rect" intensity={3} color="#fffaf0"
-              position={[sx * 2.4, 4, sz * 1.8]} rotation-x={Math.PI / 2} scale={[2.4, 1.4, 1]} />
-          )),
-        )}
-        <Lightformer form="rect" intensity={0.6} color="#f3e6d2" position={[0, 2, -hd - 0.5]} scale={[12, 4, 1]} />
-        {/* the sunlit doorway — bright, so gilt and brass pick up its glow */}
+        <color attach="background" args={['#bfc5c8']} />
+        <Lightformer form="rect" intensity={1} color="#6f9ea3"
+          position={[0, 4, 0]} rotation-x={Math.PI / 2} scale={[12, 9, 1]} />
+        <Lightformer form="rect" intensity={0.6} color="#dfe6ea" position={[0, 2, -hd - 0.5]} scale={[12, 4, 1]} />
+        {/* the sunlit doorway — bright and warm, so shiny surfaces pick up its glow */}
         <Lightformer form="rect" intensity={6} color="#fff4dc" position={[0, 1.6, -hd - 0.4]} scale={[1.8, 3.1, 1]} />
-        <Lightformer form="rect" intensity={0.6} color="#f3e6d2" position={[0, 2, hd + 0.5]} rotation-y={Math.PI} scale={[12, 4, 1]} />
-        <Lightformer form="rect" intensity={0.6} color="#f3ece2" position={[-hw - 0.5, 2, 0]} rotation-y={Math.PI / 2} scale={[9, 4, 1]} />
-        <Lightformer form="rect" intensity={0.6} color="#f3ece2" position={[hw + 0.5, 2, 0]} rotation-y={-Math.PI / 2} scale={[9, 4, 1]} />
-        {/* thin bright strips near the walls give gilt a crisp highlight */}
+        <Lightformer form="rect" intensity={0.6} color="#dfe6ea" position={[0, 2, hd + 0.5]} rotation-y={Math.PI} scale={[12, 4, 1]} />
+        <Lightformer form="rect" intensity={0.6} color="#e2e8eb" position={[-hw - 0.5, 2, 0]} rotation-y={Math.PI / 2} scale={[9, 4, 1]} />
+        <Lightformer form="rect" intensity={0.6} color="#e2e8eb" position={[hw + 0.5, 2, 0]} rotation-y={-Math.PI / 2} scale={[9, 4, 1]} />
+        {/* thin bright strips near the walls give metal and glass a crisp highlight */}
         <Lightformer form="rect" intensity={4} position={[-hw + 1, 3.9, 0]} rotation-x={Math.PI / 2} scale={[0.15, 8, 1]} />
         <Lightformer form="rect" intensity={4} position={[hw - 1, 3.9, 0]} rotation-x={Math.PI / 2} scale={[0.15, 8, 1]} />
         <Lightformer form="rect" intensity={4} position={[0, 3.9, -hd + 1]} rotation-x={Math.PI / 2} scale={[11, 0.15, 1]} />
-        <Lightformer form="rect" intensity={0.4} color="#c69a62" position={[0, -0.5, 0]} rotation-x={-Math.PI / 2} scale={[12, 9, 1]} />
+        {/* below: a soft grey-blue bounce, as off weathered boards and water */}
+        <Lightformer form="rect" intensity={0.4} color="#8f9aa0" position={[0, -0.5, 0]} rotation-x={-Math.PI / 2} scale={[12, 9, 1]} />
       </Environment>
 
-      {/* One soft fill light (sky colour above, warm wood bounce below). */}
-      <hemisphereLight args={['#fff6ea', '#e2d6c4', 0.4]} />
+      {/* One soft fill light: a cool sea-sky colour from above, a grey
+          weathered-board bounce from below. */}
+      <hemisphereLight args={['#eaf1f5', '#c9cdcf', 0.4]} />
 
       <Room />
+      {/* The ceiling: an aerial, drone's-eye view of the sea, with waves
+          rolling from the screen wall toward the door. It's painted by a
+          shader on one unlit plane just under the ceiling and is the
+          room's only "sky" light (see SeaCeiling.jsx). */}
+      <SeaCeiling />
+      {/* Faint blue ripples of water-light on the upper walls
+          (no real light: a see-through additive film, see WaterLight.jsx) */}
+      <WaterLight />
       {rails.map((r) => <TrackRail key={r.wall} {...r} />)}
       {/* Benches against the back wall, either side of the doorway */}
       {[-1, 1].map((side) => (
